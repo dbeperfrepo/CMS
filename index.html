@@ -1492,6 +1492,7 @@ const CLAUDE_GLOSSARY = {
   "No invite codes generated yet.": "እስካሁን የግብዣ ኮድ አልተፈጠረም።",
   "No loaning unit has new entrants to NPLs for the selected period.": "ለተመረጠው ወቅት ወደ ተበላሹ ብድሮች የገባ አዲስ አበዳሪ ክፍል የለም።",
   "No loans classified under this category for the selected period.": "ለተመረጠው ወቅት በዚህ ምድብ ስር የተመደበ ብድር የለም።",
+  "All tables": "ሁሉም ሰንጠረዦች",
   "No new entrants to NPLs for the selected period.": "ለተመረጠው ወቅት ወደ ተበላሹ ብድሮች አዲስ የገባ የለም።",
   "No records match this report's filters and period.": "ከዚህ ሪፖርት ማጣሪያዎች እና ወቅት ጋር የሚዛመድ መዝገብ የለም።",
   "No underlying records.": "መሠረታዊ መዝገቦች የሉም።",
@@ -1941,6 +1942,8 @@ const STATE = {
   table5Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[] },
   table6Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+                  quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[], reportOption:'option1' },
+  allTablesFilters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[], reportOption:'option1' },
   quarterReportsFilters:{ periodType:'quarter', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', rangeFrom:'', rangeTo:'', multiPeriods:[], activity:'disbursement', reportOption:'option1',
@@ -7112,8 +7115,12 @@ function newEntrantFinKey(financingType){
 function isPassOrSpecialMention(loanClass){
   const k = String(loanClass||'').toLowerCase().replace(/[^a-z]/g,'');
   if(!k) return false;
-  return k.startsWith('pass') || k.includes('special') || k==='watch';
+  return k.startsWith('pass') || k.includes('special') || k.startsWith('spec') || k.startsWith('spl') || k==='sm' || k==='watch';
 }
+// Matching keys: Loan Number is compared case/space-insensitively, borrower name for the
+// diagnostic list only (never used to qualify a loan as a new entrant).
+function normLoanKey(v){ return String(v==null?'':v).toUpperCase().replace(/\s+/g,''); }
+function normBorrowerKey(v){ return String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9]/g,''); }
 // Status label shown in the Annex's two "Status at ..." columns — the raw Loan Class text.
 function loanStatusLabel(r){
   if(!r) return 'Not on book';
@@ -7142,26 +7149,58 @@ function aggregateNewEntrantsToNpls(){
     return unit;
   }
 
-  const currentMap = new Map(), baselineMap = new Map();
+  const currentMap = new Map(), baselineMap = new Map(), baselineByName = new Map();
+  const dupLoanKeys = new Set();
   STATE.loanRecords.forEach(r=>{
     if(r.kind!=='actual') return;
-    if(r.reportPeriod===currentPeriod) currentMap.set(r.loanNumber, r);
-    else if(r.reportPeriod===baselinePeriod) baselineMap.set(r.loanNumber, r);
+    const key = normLoanKey(r.loanNumber);
+    if(r.reportPeriod===currentPeriod){ if(currentMap.has(key)) dupLoanKeys.add(key); currentMap.set(key, r); }
+    else if(r.reportPeriod===baselinePeriod){
+      if(baselineMap.has(key)) dupLoanKeys.add(key);
+      baselineMap.set(key, r);
+      const nk = normBorrowerKey(r.borrowerName);
+      if(nk){ if(!baselineByName.has(nk)) baselineByName.set(nk, []); baselineByName.get(nk).push(r); }
+    }
   });
 
   const newEntrants = [];
   let excludedNoFinType = 0, excludedNotOnBookAtBaseline = 0;
+  const excluded = []; // loans that look like candidates but were left out, with the reason
   currentMap.forEach((r, loanNo)=>{
     const currentStatus = nplStatusOf(r.loanClass); // 'substandard' | 'doubtful' | 'loss' | null
     if(!currentStatus) return; // current health position is not itself an NPL class
     const baseRec = baselineMap.get(loanNo);
-    if(!baseRec){ excludedNotOnBookAtBaseline++; return; } // no June 30 health position on record
-    if(!isPassOrSpecialMention(baseRec.loanClass)) return; // baseline wasn't Pass/Special Mention
-    const finKey = newEntrantFinKey(r.financingType);
-    if(!finKey){ excludedNoFinType++; return; }
+    if(!baseRec){
+      excludedNotOnBookAtBaseline++; // no June 30 health position on record under this Loan Number
+      const same = baselineByName.get(normBorrowerKey(r.borrowerName)) || [];
+      excluded.push({ loanNumber:r.loanNumber, borrowerName:r.borrowerName, currentClass:r.loanClass,
+        reason:'Loan Number not found at '+baselineLabel,
+        baselineMatches: same.map(b=>(b.loanNumber||'?')+' ('+(String(b.loanClass||'').trim()||'blank')+')'),
+        likely: same.some(b=>isPassOrSpecialMention(b.loanClass)) });
+      return;
+    }
+    if(!isPassOrSpecialMention(baseRec.loanClass)){
+      if(!nplStatusOf(baseRec.loanClass)){ // neither Pass/SM nor NPL: unrecognised wording
+        excluded.push({ loanNumber:r.loanNumber, borrowerName:r.borrowerName, currentClass:r.loanClass,
+          reason:'Loan Class at '+baselineLabel+' not recognised as Pass/Special Mention: "'+(String(baseRec.loanClass||'').trim()||'blank')+'"',
+          baselineMatches:[], likely:false });
+      }
+      return; // baseline wasn't Pass/Special Mention
+    }
+    let finKey = newEntrantFinKey(r.financingType);
+    // Consumer-sector loans are never dropped for an unrecognised/blank Type of Financing:
+    // they are reported in the Project/Murabaha column (consumer finance is Murabaha-based).
+    if(!finKey && r.sector==='Consumer') finKey = 'project';
+    if(!finKey){
+      excludedNoFinType++;
+      excluded.push({ loanNumber:r.loanNumber, borrowerName:r.borrowerName, currentClass:r.loanClass,
+        reason:'Type of Financing not Project/Murabaha/Lease/Ijarah: "'+(String(r.financingType||'').trim()||'blank')+'"',
+        baselineMatches:[], likely:true });
+      return;
+    }
     const unit = effectiveLoanUnit(r);
     newEntrants.push({
-      loanNumber: loanNo, borrowerName: r.borrowerName, district: r.district, unit,
+      loanNumber: r.loanNumber, borrowerName: r.borrowerName, district: r.district, unit,
       group: unitGroup(unit), sector: r.sector, finKey, financingType: r.financingType,
       statusCurrent: loanStatusLabel(r), statusBaseline: loanStatusLabel(baseRec),
       npl: loanDetailMetricValue(r, 'npl', approach), outstanding: loanDetailMetricValue(r, 'outstanding', approach)
@@ -7211,7 +7250,10 @@ function aggregateNewEntrantsToNpls(){
 
   // ---- By Sector ("new entrant by sector" sheet) -------------------------
   const sectorsAll = STATE.masterLists.sectors;
-  const sectorsSME = sectorsAll.filter(s=>TABLE6_SME_SECTORS.has(s));
+  // Districts normally list only the SME sectors, but a Consumer new entrant that stays under a
+  // District (Report Option 2) must not vanish from the By Sector totals, so that row is added then.
+  const hasDistrictConsumer = newEntrants.some(e=>e.group!=='Corporate' && e.sector==='Consumer');
+  const sectorsSME = sectorsAll.filter(s=>TABLE6_SME_SECTORS.has(s) || (hasDistrictConsumer && s==='Consumer'));
   function sectorRowsFor(sectors, group){
     return sectors.map(sector=>{
       const list = newEntrants.filter(e=>e.sector===sector && e.group===group);
@@ -7232,7 +7274,8 @@ function aggregateNewEntrantsToNpls(){
     newEntrants,
     corporateUnitRows, corporateUnitTotal, districtUnitRows, districtUnitTotal, grandUnitTotal,
     corporateSectorRows, corporateSectorTotal, districtSectorRows, districtSectorTotal, grandSectorTotal,
-    excludedNoFinType, excludedNotOnBookAtBaseline
+    excludedNoFinType, excludedNotOnBookAtBaseline, excluded, dupLoanCount: dupLoanKeys.size,
+    _maps: { currentMap, baselineMap, baselineByName }
   };
 }
 function newEntrantNotes(agg){
@@ -9582,6 +9625,7 @@ function periodMultiPickerTargetFilters(prefix){
   if(prefix==='t4') return STATE.table4Filters;
   if(prefix==='t5') return STATE.table5Filters;
   if(prefix==='t6') return STATE.table6Filters;
+  if(prefix==='ta') return getAllTablesFilters();
   if(prefix==='qr') return STATE.quarterReportsFilters;
   return null;
 }
@@ -10268,6 +10312,7 @@ function renderSummary(){
       <div class="field"><label>${tx('Report type')}</label>
         <select id="s-reportType">
           <option value="sectorCategory" ${reportType==='sectorCategory'?'selected':''}>${tx('Sector & Category Summary')}</option>
+          <option value="allTables" ${reportType==='allTables'?'selected':''}>${tx('All tables')}</option>
           <option value="table01" ${reportType==='table01'?'selected':''}>${tx('Table 01 – Financing Type Performance')}</option>
           <option value="table02" ${reportType==='table02'?'selected':''}>${tx('Table 02 – Cumulative Performance by Type of Financing')}</option>
           <option value="table03" ${reportType==='table03'?'selected':''}>${tx('Table 03 – Bank-Level Monthly Performance by Sector')}</option>
@@ -10352,6 +10397,21 @@ function renderSummary(){
         <button class="btn" id="btn-table06-export-pdf"><span>&#8681;</span> PDF</button>
       </div>`;
 
+  const ta = getAllTablesFilters();
+  const allTablesToolbar = `
+      ${renderPeriodTypeSelector('ta', ta, yearOptions)}
+      <div class="field"><label>${tx('Consumer sector loans')}</label>
+        <select id="ta-reportOption">
+          <option value="option2" ${(ta.reportOption||'option1')==='option2'?'selected':''}>${tx('Option 2 – Standard (as recorded)')}</option>
+          <option value="option1" ${(ta.reportOption||'option1')==='option1'?'selected':''}>${tx('Option 1 – Consumer loans to HR Directorate')}</option>
+        </select>
+      </div>
+      <div class="btn-row">
+        ${renderScaleToggle('allTablesFilters', ta.scale)}
+        <button class="btn" id="btn-alltables-print"><span>&#128438;</span> Print</button>
+        <button class="btn" id="btn-alltables-export-pdf"><span>&#8681;</span> PDF</button>
+      </div>`;
+
   return `
     <div class="section-head">
       <div><span class="eyebrow">${tx('Reporting')}</span><h2>${tx('Summary Reports')}</h2></div>
@@ -10360,11 +10420,35 @@ function renderSummary(){
 
     <div class="toolbar no-print">
       ${reportTypeField}
-      ${reportType==='generic' ? '' : reportType==='table01' ? table01Toolbar : reportType==='table02' ? table02Toolbar : reportType==='table03' ? table03Toolbar : reportType==='table04' ? table04Toolbar : reportType==='table05' ? table05Toolbar : reportType==='table06' ? table06Toolbar : sectorCategoryToolbar}
+      ${reportType==='generic' ? '' : reportType==='allTables' ? allTablesToolbar : reportType==='table01' ? table01Toolbar : reportType==='table02' ? table02Toolbar : reportType==='table03' ? table03Toolbar : reportType==='table04' ? table04Toolbar : reportType==='table05' ? table05Toolbar : reportType==='table06' ? table06Toolbar : sectorCategoryToolbar}
     </div>
 
-    <div id="summary-output">${reportType==='generic' ? renderGenericOutput() : reportType==='table01' ? renderTable01() : reportType==='table02' ? renderTable02() : reportType==='table03' ? renderTable03() : reportType==='table04' ? renderTable04() : reportType==='table05' ? renderTable05() : reportType==='table06' ? renderTable06() : renderSummaryTable()}</div>
+    <div id="summary-output">${reportType==='generic' ? renderGenericOutput() : reportType==='allTables' ? renderAllTables() : reportType==='table01' ? renderTable01() : reportType==='table02' ? renderTable02() : reportType==='table03' ? renderTable03() : reportType==='table04' ? renderTable04() : reportType==='table05' ? renderTable05() : reportType==='table06' ? renderTable06() : renderSummaryTable()}</div>
   `;
+}
+
+/* ---------- All tables: Tables 01-06 on one page, one shared period selector ---------- */
+function getAllTablesFilters(){
+  if(!STATE.allTablesFilters) STATE.allTablesFilters = Object.assign({}, STATE.table6Filters, { multiPeriods:[] });
+  return STATE.allTablesFilters;
+}
+function renderAllTables(){
+  const sh = getAllTablesFilters();
+  const keys = ['table1Filters','table2Filters','table3Filters','table4Filters','table5Filters','table6Filters'];
+  const fns = [renderTable01, renderTable02, renderTable03, renderTable04, renderTable05, renderTable06];
+  const shared = ['periodType','year','month','quarter','half','rangeFrom','rangeTo','multiPeriods','multiYears','multiMonths','scale'];
+  const saved = keys.map(k=>Object.assign({}, STATE[k]));
+  let html = '';
+  try{
+    keys.forEach((k,i)=>{
+      shared.forEach(f=>{ if(sh[f]!==undefined) STATE[k][f] = sh[f]; });
+      if(k==='table6Filters') STATE[k].reportOption = sh.reportOption || 'option1';
+      html += '<div class="all-tables-block" style="margin-bottom:28px;page-break-after:always;break-after:page;">'+fns[i]()+'</div>';
+    });
+  } finally {
+    keys.forEach((k,i)=>{ Object.keys(STATE[k]).forEach(x=>{ if(!(x in saved[i])) delete STATE[k][x]; }); Object.assign(STATE[k], saved[i]); });
+  }
+  return html;
 }
 
 /* ---------- Table 01: Monthly Performance by Type of Financing (Disbursement & Collection) ---------- */
@@ -11286,7 +11370,10 @@ function aggregateTable06(){
   const smeLeaseIjarahRecs = smeAllRecs.filter(r=>['Lease Financing','Ijarah Financing'].includes(r.financingType));
 
   const allLoanRecs = STATE.loanRecords;
-  const corporateLoanRecs = allLoanRecs.filter(r=>unitGroup(effectiveLoanUnit(r))==='Corporate' && r.financingType==='Project Financing');
+  // Consumer-sector loans are never dropped from this group's Loan Outstanding / NPL (IFRS)
+  // columns: whatever their loan-level Type of Financing, once they sit under a Corporate unit
+  // (Option 1 re-attributes them to the HR Management Directorate) they are counted here.
+  const corporateLoanRecs = allLoanRecs.filter(r=>unitGroup(effectiveLoanUnit(r))==='Corporate' && (r.financingType==='Project Financing' || r.sector==='Consumer'));
   const smeAllLoanRecs = allLoanRecs.filter(r=>unitGroup(effectiveLoanUnit(r))==='Districts');
   const smeLeaseIjarahLoanRecs = smeAllLoanRecs.filter(r=>['Lease Financing','Ijarah Financing'].includes(r.financingType));
   const thisAsOf = asOfLoanDetailPeriod(range.thisPeriod);
@@ -15905,6 +15992,15 @@ function bindSummaryEvents(){
   const t6p = document.getElementById('btn-table06-print'); if(t6p) t6p.addEventListener('click', ()=>window.print());
   const t6ex = document.getElementById('btn-table06-export-xlsx'); if(t6ex) t6ex.addEventListener('click', ()=>exportTable06());
   const t6pdf = document.getElementById('btn-table06-export-pdf'); if(t6pdf) t6pdf.addEventListener('click', ()=>exportTable06PDF());
+
+  const taF = getAllTablesFilters();
+  const tamap = {'ta-periodType':'periodType','ta-year':'year','ta-month':'month','ta-quarter':'quarter','ta-half':'half','ta-rangeFrom':'rangeFrom','ta-rangeTo':'rangeTo','ta-reportOption':'reportOption'};
+  Object.keys(tamap).forEach(id=>{
+    const el = document.getElementById(id);
+    if(el) el.addEventListener('change', ()=>{ taF[tamap[id]] = el.value; render(); });
+  });
+  const tap = document.getElementById('btn-alltables-print'); if(tap) tap.addEventListener('click', ()=>window.print());
+  const tapdf = document.getElementById('btn-alltables-export-pdf'); if(tapdf) tapdf.addEventListener('click', ()=>exportSheetToPDF('#summary-output', 'DBE_AllTables_'+periodFilenameTag(taF)));
 
   if(STATE.summaryReportType==='generic') bindGenericEvents();
 }
