@@ -1782,6 +1782,30 @@ function amMonthRange(rangeLabel){
   const pair = AM_MONTH_RANGE_MAP[rangeLabel];
   return pair ? amMonth(pair[0])+'\u2013'+amMonth(pair[1]) : rangeLabel;
 }
+// Default reporting period. Reports are compiled AFTER a period closes, so the app opens on the
+// last COMPLETED calendar month, not the current system month: Oct 2026 -> Sep 2026, Sep 2026 ->
+// Aug 2026, Jan 2027 -> Dec 2026 (the year rolls back when the system month is January).
+// `now` is injectable only so the rule can be tested; callers pass nothing.
+function defaultReportingMonth(now){
+  const d = now || new Date();
+  let y = d.getFullYear();
+  let m = d.getMonth();            // 0-based current month == 1-based PREVIOUS month
+  if(m===0){ y -= 1; m = 12; }     // January -> December of the previous year
+  return { year:String(y), month:String(m).padStart(2,'0') };
+}
+// Quarter counterpart: the last COMPLETED FISCAL quarter (fiscal year starts July 1: Q1 Jul-Sep,
+// Q2 Oct-Dec, Q3 Jan-Mar, Q4 Apr-Jun). System Oct 2026 (Q2 FY2026) -> Q1 FY2026 (Jul-Sep 2026);
+// Jan 2027 (Q3) -> Q2 FY2026; Jul 2026 (Q1 FY2026) -> Q4 FY2025, rolling the fiscal year back.
+// fy = fiscal-year start year (the value Quarter Reports' Fiscal Year field holds);
+// balanceMonth = that quarter's end as a FISCAL month (3/6/9/12) for Outstanding & NPLs.
+function defaultReportingQuarter(now){
+  const d = now || new Date();
+  const m = d.getMonth()+1;
+  let fy = fiscalYearOf(d.getFullYear(), m);
+  let q = fiscalQuarterOf(m) - 1;
+  if(q<1){ q = 4; fy -= 1; }
+  return { fy:String(fy), quarter:String(q), balanceMonth:String(q*3) };
+}
 // Today's date, formatted the same way as fullDateLabel (below) so it picks
 // up the Amharic month name + እ.ኤ.አ prefix wherever it's used as a report
 // "Exported"/"as of" timestamp.
@@ -1925,28 +1949,28 @@ const STATE = {
   historicalImportMode:'append', // 'append' = keep existing data and add the file's figures | 'replace' = clear the file's periods first
   homeScale:'billion',
   homePeriodMode:'all', // 'all' = all periods on file (default), 'current' = current fiscal year Plan (full year) vs Actual to date, 'ytd' = current fiscal year Plan vs Actual for elapsed fiscal months only
-  reportFilters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  reportFilters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', financingTypes:['Project Financing','Lease Financing','Murabaha Financing','Ijarah Financing'], viewBy:'operatingUnit', metric:'disbursement', reportOption:'option1', scale:'thousand',
                   rangeFrom:'', rangeTo:'', multiPeriods:[] },
-  summaryFilters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  summaryFilters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[] },
   summaryReportType:'sectorCategory',
-  table1Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  table1Filters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[] },
-  table2Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  table2Filters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[] },
-  table3Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  table3Filters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[] },
-  table4Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  table4Filters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[] },
-  table5Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  table5Filters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[] },
-  table6Filters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  table6Filters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[], reportOption:'option1' },
-  allTablesFilters:{ periodType:'month', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+  allTablesFilters:{ periodType:'month', year:defaultReportingMonth().year, month:defaultReportingMonth().month,
                   quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', scale:'million', rangeFrom:'', rangeTo:'', multiPeriods:[], reportOption:'option1' },
-  quarterReportsFilters:{ periodType:'quarter', year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
-                  quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1', rangeFrom:'', rangeTo:'', multiPeriods:[], activity:'disbursement', reportOption:'option1',
+  quarterReportsFilters:{ periodType:'quarter', year:defaultReportingQuarter().fy, month:defaultReportingMonth().month,
+                  quarter:defaultReportingQuarter().quarter, half:'1', rangeFrom:'', rangeTo:'', multiPeriods:[], activity:'disbursement', reportOption:'option1',
                   financingTypes:['Project Financing','Lease Financing','Murabaha Financing','Ijarah Financing'], scale:'million', segment:'aggregate',
                   balanceMetric:'outstanding', reportingApproach:'IFRS',
                   // Outstanding & NPLs (balance) group keeps its own Fiscal Year / Month
@@ -1954,10 +1978,10 @@ const STATE = {
                   // group's periodType/year/quarter above — see aggregateBalanceSectorLoaningUnit()
                   // and the "Outstanding & NPLs" toolbar in renderQuarterReports(). The Month
                   // dropdown there only offers the four fiscal quarter-end months (Sep/Dec/Mar/Jun
-                  // — fiscal months 3/6/9/12), so this defaults to fiscal month 3 (September,
-                  // the Q1 quarter-end) of the current fiscal year rather than July.
-                  balanceYear: String(fiscalYearOf(new Date().getFullYear(), new Date().getMonth()+1)),
-                  balanceMonth: '3' },
+                  // — fiscal months 3/6/9/12), so this defaults to the quarter-end of the last
+                  // COMPLETED fiscal quarter (see defaultReportingQuarter): Oct 2026 -> Sep 30, 2026.
+                  balanceYear: defaultReportingQuarter().fy,
+                  balanceMonth: defaultReportingQuarter().balanceMonth },
   quarterReportsUI:{ tab:'bySector', balanceTab:'balBySector', othersTab:'othersNplByStatus', family:'flow' },
   dataFilters:{ search:'', period:'', unit:'All' },
   page:1, pageSize:12,
@@ -3721,6 +3745,20 @@ function modalityOf(unit, sector, ft){
   if(sector==='Consumer') return 'consumer';
   return (ft==='Lease Financing'||ft==='Ijarah Financing') ? 'lease' : 'project';
 }
+// Outstanding / NPL come from Loan Detail, where Type of Financing is frequently blank or an
+// unrecognised value. modalityOf() above treats Project/Murabaha as the catch-all (right for flow
+// records, whose type is validated at entry), but for Loan Detail that silently pours every
+// untyped / mistyped loan into Project/Murabaha and overstates it. Here Project/Murabaha must be
+// POSITIVELY identified (Project or Murabaha Financing); anything else that is not Wholesale,
+// Consumer or Lease/Ijarah is reported separately as 'unclassified' instead of inflating Project.
+function modalityOfLoan(unit, sector, ft){
+  if(retailWholesaleBucket(unit)==='wholesale') return 'wholesale';
+  if(sector==='Consumer') return 'consumer';
+  const t = String(ft||'').trim();
+  if(t==='Lease Financing'||t==='Ijarah Financing') return 'lease';
+  if(t==='Project Financing'||t==='Murabaha Financing') return 'project';
+  return 'unclassified';
+}
 function homeViewFY(){ const v = STATE.homeViewFY; return (v==null||v==='all') ? 'all' : Number(v); }
 function homeInFY(p, fy){ if(fy==='all') return true; const [y,m]=(p||'').split('-').map(Number); return isFinite(y)&&isFinite(m)&&fiscalYearOf(y,m)===fy; }
 function homeFYSelect(){
@@ -3743,8 +3781,14 @@ function homeModalityData(fy){
     out.approval[k]+=r.actualApprovalAmount||0; out.disbursement[k]+=r.actualDisbursement||0; out.collection[k]+=totalCollection(r,'actual');
   });
   const { latest, rows } = homeLatestBalance(fy);
-  rows.forEach(r=>{ const k = modalityOf(r.district, r.sector, r.financingType); out.outstanding[k]+=r.totalOutstandingWithSuspended||0; out.npl[k]+=r.nplIFRS||0; });
-  return { out, latest };
+  const unclassified = { outstanding:0, npl:0, loans:0 };
+  rows.forEach(r=>{
+    const k = modalityOfLoan(r.district, r.sector, r.financingType);
+    const o = r.totalOutstandingWithSuspended||0, n = r.nplIFRS||0;
+    if(k==='unclassified'){ unclassified.outstanding+=o; unclassified.npl+=n; if(o||n) unclassified.loans++; return; }
+    out.outstanding[k]+=o; out.npl[k]+=n;
+  });
+  return { out, latest, unclassified };
 }
 function modTotal(o){ return MOD_KEYS.reduce((s,k)=>s+o[k],0); }
 function modAOA(o, hs){
@@ -3793,11 +3837,16 @@ function renderHome(){
 function renderHomeModality(){
   if(!reportableRecords().length) return renderHomeOverview();
   const hs = STATE.homeScale || 'full', fy = homeViewFY();
-  const { out, latest } = homeModalityData(fy);
+  const { out, latest, unclassified } = homeModalityData(fy);
   const period = fy==='all' ? tx('All periods on file') : 'FY'+fiscalYearLabelPlain(fy);
   const cards = MOD_METRICS.map(([k,label])=>{
     const isBal = k==='outstanding'||k==='npl';
-    const sub = isBal ? (latest ? tx('As of')+' '+escapeHtml(periodLabelShort(latest)) : tx('No Loan Detail data for this period')) : period;
+    let sub = isBal ? (latest ? tx('As of')+' '+escapeHtml(periodLabelShort(latest)) : tx('No Loan Detail data for this period')) : period;
+    // Loan Detail rows with a blank/unrecognised Type of Financing are not Project/Murabaha — show
+    // them here (outside the doughnut) so nothing is hidden and the Project figure stays honest.
+    if(isBal && unclassified && unclassified[k]){
+      sub += ' · '+tx('Not classified (blank/unrecognised Type of Financing)')+': '+fmtScaled(unclassified[k], hs)+' ('+unclassified.loans+' '+tx('loans')+')';
+    }
     return homeChartCard('mod_'+k, isBal?(k==='npl'?'npl':'outstanding'):k, tx(label), sub, 'modChart_'+k, homeTableHtml(modAOA(out[k],hs), 'mod-table-'+k));
   }).join('');
   const t = modTotal(out.approval);
@@ -5256,7 +5305,14 @@ function aggregateBalanceSectorLoaningUnit(metric){
   // renderQuarterReports() and balancePeriodFilter().
   const range = periodRangeFor(balancePeriodFilter(f));
   const aggregationActive = periodsAggregationActive(range.thisPeriod);
-  const allLoanRecs = STATE.loanRecords;
+  // Consumer-sector loans carry no Project/Lease type of their own (Type of Financing is often
+  // blank), yet they ARE Project loans for reporting — the same convention the New Entrants
+  // report applies. Re-classing them here (on shallow copies; stored Loan Detail is untouched)
+  // makes the financing-type-keyed scopes (Bank Level Project/Murabaha, SMEs Project/
+  // Murabaha, SMEs Lease/Ijarah) treat them identically in By Sector and By Loaning Unit, so
+  // they no longer fall into one grouping's total but not the other's. Any other
+  // sector/loaning-unit discrepancy is still caught by groupConsistency below.
+  const allLoanRecs = STATE.loanRecords.map(r=> r.sector==='Consumer' && r.financingType!=='Project Financing' ? Object.assign({}, r, { financingType:'Project Financing' }) : r);
 
   function sumFor(list, periods, kind){
     return list.filter(r=>r.kind===kind && periods.includes(r.reportPeriod))
@@ -5399,6 +5455,8 @@ function aggregateBalanceSectorLoaningUnit(metric){
   //    never originates Lease/Ijarah financing, so its total already IS
   //    its Project/Murabaha total) + District Project/Murabaha, unit by
   //    unit — for the same reconciliation reason.
+  //    (Consumer-sector loans are classed as Project Financing for every
+  //    scope here — see allLoanRecs above — so they count on both sides.)
   // This makes the relationships dynamic: a change to the underlying
   // District or Corporate loan data (or to an uploaded Plan figure) flows
   // through to these derived scopes automatically.
@@ -7861,7 +7919,7 @@ function renderQuarterReports(){
     'actualPrevYearSame','actualPrevYearCum','actualPrevPrevYearCum','perfThis','perfCum',
     'changePrevYearSame','changeCum','changePrevPrevYearCum'];
   const ANNEX_COL_REDUCED = ['planThis','actualThis','actualPrevPeriod','actualPrevYearSame',
-    'actualPrevPrevYearCum','perfThis','changePrevYearSame','changePrevPrevYearCum'];
+    'actualPrevPrevYearCum','perfThis','changePrevPeriod','changePrevYearSame'];
   const COLA = {};
   (am.isFirstOfFY ? ANNEX_COL_REDUCED : ANNEX_COL_FULL).forEach((key,i)=>{ COLA[key] = i+1; });
   const annexTableHead = ()=>{
@@ -7889,7 +7947,7 @@ function renderQuarterReports(){
         <th class="num">${COLA.planThis}</th><th class="num">${COLA.actualThis}</th><th class="num">${COLA.actualPrevPeriod}</th><th class="num">${COLA.actualPrevYearSame}</th>
         <th class="num">${COLA.actualPrevPrevYearCum}</th>
         <th class="num">${COLA.perfThis} = ${COLA.actualThis}/${COLA.planThis}</th>
-        <th class="num">${COLA.changePrevYearSame} = (${COLA.actualThis}-${COLA.actualPrevYearSame})/${COLA.actualPrevYearSame}</th><th class="num">${COLA.changePrevPrevYearCum} = (${COLA.actualThis}-${COLA.actualPrevPrevYearCum})/${COLA.actualPrevPrevYearCum}</th>
+        <th class="num">${COLA.changePrevPeriod} = (${COLA.actualThis}-${COLA.actualPrevPeriod})/${COLA.actualPrevPeriod}</th><th class="num">${COLA.changePrevYearSame} = (${COLA.actualThis}-${COLA.actualPrevYearSame})/${COLA.actualPrevYearSame}</th>
       </tr>
     </thead>`;
     }
@@ -7935,8 +7993,8 @@ function renderQuarterReports(){
       <td class="num">${fmtScaled(r.actualPrevYearSame, sc)}</td>
       <td class="num">${fmtScaled(r.actualPrevPrevYearCum, sc)}</td>
       <td class="num ${perfClass(r.perfThis)}">${fmtPerfDash(r.perfThis)}</td>
-      <td class="num ${changeClass(r.changePrevYearSame)}">${fmtChangeDash(r.changePrevYearSame)}</td>
-      <td class="num ${changeClass(r.changePrevPrevYearCum)}">${fmtChangeDash(r.changePrevPrevYearCum)}</td>`;
+      <td class="num ${changeClass(r.changePrevPeriod)}">${fmtChangeDash(r.changePrevPeriod)}</td>
+      <td class="num ${changeClass(r.changePrevYearSame)}">${fmtChangeDash(r.changePrevYearSame)}</td>`;
     }
     return `
       ${skipSector ? '' : `<td>${escapeHtml(tx(r.sector))}</td>`}
@@ -8666,9 +8724,9 @@ function buildAnnexSheet(am, groups, activityLabel, finLabel, periodLabel, segme
     'actualPrevYearSame','actualPrevYearCum','actualPrevPrevYearCum','perfThis','perfCum',
     'changePrevYearSame','changeCum','changePrevPrevYearCum'];
   const COL_REDUCED = ['planThis','actualThis','actualPrevPeriod','actualPrevYearSame',
-    'actualPrevPrevYearCum','perfThis','changePrevYearSame','changePrevPrevYearCum'];
+    'actualPrevPrevYearCum','perfThis','changePrevPeriod','changePrevYearSame'];
   const colOrder = am.isFirstOfFY ? COL_REDUCED : COL_FULL;
-  const CHANGE_KEYS = am.isFirstOfFY ? ['changePrevYearSame','changePrevPrevYearCum'] : ['changePrevYearSame','changeCum','changePrevPrevYearCum'];
+  const CHANGE_KEYS = am.isFirstOfFY ? ['changePrevPeriod','changePrevYearSame'] : ['changePrevYearSame','changeCum','changePrevPrevYearCum'];
   const PCT_KEYS = ['perfThis'].concat(am.isFirstOfFY ? [] : ['perfCum']).concat(CHANGE_KEYS);
   const lastCol = 1 + colOrder.length; // col0 Group, col1 Sectors, then the data cols
 
@@ -8748,7 +8806,7 @@ function buildAnnexSheet(am, groups, activityLabel, finLabel, periodLabel, segme
 
     [1,2,3,4,5].forEach((n,i)=>put(hr+3,2+i,n,XLS_STYLE.header,'n'));
     put(hr+3,7,tx('6 = 2/1'),XLS_STYLE.header);
-    put(hr+3,8,tx('7 = (2-4)/4'),XLS_STYLE.header); put(hr+3,9,tx('8 = (2-5)/5'),XLS_STYLE.header);
+    put(hr+3,8,tx('7 = (2-3)/3'),XLS_STYLE.header); put(hr+3,9,tx('8 = (2-4)/4'),XLS_STYLE.header);
   }
   r = hr+4;
 
@@ -11765,7 +11823,7 @@ function emptyGenericDraft(){
     metric:'approvalAmount',
     basis:'actual',
     periodType:'month',
-    year:String(new Date().getFullYear()), month:String(new Date().getMonth()+1).padStart(2,'0'),
+    year:defaultReportingMonth().year, month:defaultReportingMonth().month,
     quarter:String(fiscalQuarterOf(new Date().getMonth()+1)), half:'1',
     rangeFrom:'', rangeTo:'',
     reportOption:'option1',
