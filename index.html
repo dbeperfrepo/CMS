@@ -1221,6 +1221,7 @@ const DEFAULT_GLOSSARY = {
   "Horticulture & Forestry Directorate": "የሆርቲካልቸር እና ፎረስተሪ ዳይሬክቶሬት",
   "Livestock Directorate": "የላይቭስቶክ ዳይሬክቶሬት",
   "Mining, Energy and Construction Directorate": "ማዕድን፥ ኢነርጂ እና ኮንስትራክሽን",
+  "Mining and Construction Directorate": "ማዕድንና ኮንስትራክሽን ዳይሬክቶሬት",
   "Ongoing Concern Projects and Acquired Asset Management Directorate": "ኦንጎዊንግ ኮንሰርን ፕሮጀክቶች እና አኳየርድ አሴት ማኔጅመንት ዳይሬክቶሬት",
   "PRLRD-I": "የብድር ማገገሚያ እና ማስታመሚያ ዳይሬክቶሬት-I",
   "PRLRD-II": "የብድር ማገገሚያ እና ማስታመሚያ ዳይሬክቶሬት-II",
@@ -2135,13 +2136,6 @@ async function loadAll(){
     if(ch.reinstatedLoansData) storeSet(STORE_KEYS.reinstatedLoansData, STATE.reinstatedLoansData);
     if(ch.nplMovementData) storeSet(STORE_KEYS.nplMovementData, STATE.nplMovementData);
   })();
-  // Force the Corporate classification onto previously saved data.
-  (function(){
-    const ch = applyForcedCorporateGroups(STATE);
-    if(ch.masterLists) storeSet(STORE_KEYS.masterLists, STATE.masterLists);
-    if(ch.records) storeSet(STORE_KEYS.records, STATE.records);
-    if(ch.loanRecords) storeSet(STORE_KEYS.loanRecords, STATE.loanRecords);
-  })();
   STATE.adminPin = pin || '2580';
   STATE.genericReports = gr || [];
   STATE.pivotReports = pr || [];
@@ -2336,28 +2330,14 @@ function findActiveInvite(code){
   const clean = String(code||'').trim().toUpperCase();
   return STATE.inviteCodes.find(c=>c.code===clean && !c.used && c.revoked!==true);
 }
-// Units that are always Corporate, whatever spelling they carry in the data and whatever
-// group an earlier save or import gave them.
-function isForcedCorporateUnit(name){
-  const k = String(name||'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
-  return /^mining (and )?construction\b/.test(k) || /^on ?going concern\b/.test(k);
-}
-// Corrects the group already saved in the master list and records. Returns what changed.
-function applyForcedCorporateGroups(state){
-  const fix = (arr, nameOf) => { let ch = false; (arr||[]).forEach(x=>{ if(x && isForcedCorporateUnit(nameOf(x)) && x.group!=='Corporate'){ x.group = 'Corporate'; ch = true; } }); return ch; };
-  const ml = state.masterLists;
-  let mlChanged = false;
-  if(ml && Array.isArray(ml.operatingUnits)){
-    mlChanged = fix(ml.operatingUnits, u=>u.name);
-    if(!ml.operatingUnits.some(u=>u.name==='Mining and Construction Directorate')){
-      ml.operatingUnits.push({ name:'Mining and Construction Directorate', group:'Corporate', structure:'standard' });
-      mlChanged = true;
-    }
-  }
-  return { masterLists:mlChanged, records:fix(state.records, r=>r.operatingUnit), loanRecords:fix(state.loanRecords, r=>r.operatingUnit||r.district) };
+// Spelling variants of a master-list unit name ("Gambella District" / "Gambella" for the master-list
+// "Gambela District"). Loan Detail / Data Input records carrying a variant must land on the same row
+// as the master-list name, otherwise By Sector and By Loaning Unit totals no longer reconcile.
+function canonUnitVariant(name){
+  if(typeof name==='string' && /^\s*gambell?a(\s+(district|dist\.?))?\s*$/i.test(name)) return 'Gambela District';
+  return name;
 }
 function unitGroup(name){
-  if(isForcedCorporateUnit(name)) return 'Corporate';
   const u = STATE.masterLists.operatingUnits.find(u=>u.name===name);
   return u ? u.group : 'Districts';
 }
@@ -2404,6 +2384,8 @@ const RETIRED_UNIT_MAP = {
   'Wood,Metals and Others Directorate': 'Corporate Manufacturing Directorate',
   'Chemicals and Pharmaceuticals Directorate': 'Corporate Manufacturing Directorate',
   'Mining, Energy and Construction Directorate': 'Corporate Mining and Energy Directorate',
+  // Same unit under a shorter name: records carrying this label are folded into the current one.
+  'Mining and Construction Directorate': 'Corporate Mining and Energy Directorate',
   'Food and Agro-Processing Directorate': 'Corporate Food and Agro-Processing Directorate',
   'External Fund and Credit Management Directorate': 'ECG&RUFIP',
   'Gonder District': 'Gondar District'
@@ -2479,8 +2461,7 @@ const CORPORATE_ORDER_FY2526_ONWARDS = [
   'Corporate Food and Agro-Processing Directorate',
   'Corporate Manufacturing Directorate',
   'Corporate Mining and Energy Directorate',
-  'Mining and Construction Directorate',
-  'Ongoing Concern Projects and Acquired Asset Management Directorate', 'Ongoing Concern Projects and Acquired Assets Management Directorate',
+  'Ongoing Concern Projects and Acquired Asset Management Directorate',
   'Human Resource Management Directorate',
   'Interest Free Banking Directorate',
   'Idea Financing Directorate',
@@ -2504,7 +2485,7 @@ const CORPORATE_ORDER_JAN2023_DEC2026 = [
   'Mining, Energy and Construction Directorate', 'Mining and Construction Directorate',
   'Wood,Metals and Others Directorate', 'Wood, Metals and Others Directorate',
   'Human Resource Management Directorate',
-  'Ongoing Concern Projects and Acquired Asset Management Directorate', 'Ongoing Concern and Acquired Assets Management Directorate', 'Ongoing Concern Projects and Acquired Assets Management Directorate',
+  'Ongoing Concern Projects and Acquired Asset Management Directorate', 'Ongoing Concern and Acquired Assets Management Directorate',
   'Interest Free Banking Directorate',
   'Idea Financing Directorate',
   'External Fund and Credit Management Directorate'
@@ -2586,7 +2567,8 @@ function effectiveOperatingUnit(r, reportOption, aggregationActive, keepSplit){
   // Retired-unit consolidation only applies once the report's own period reaches the
   // organizational transition (see AGGREGATION_CUTOFF_PERIOD) — for an earlier report,
   // the loaning unit is shown exactly as recorded (no renaming/folding).
-  const unit = aggregationActive ? (keepSplit ? resolveUnitKeepSplit(r.operatingUnit) : resolveRetiredUnit(r.operatingUnit)) : r.operatingUnit;
+  const opUnit = canonUnitVariant(r.operatingUnit);
+  const unit = aggregationActive ? (keepSplit ? resolveUnitKeepSplit(opUnit) : resolveRetiredUnit(opUnit)) : opUnit;
   if(reportOption==='option1' && r.sector==='Consumer' && unitGroup(unit)==='Districts'){
     return CONSUMER_REALLOCATION_TARGET;
   }
@@ -5343,7 +5325,24 @@ function aggregateBalanceSectorLoaningUnit(metric){
   // Murabaha, SMEs Lease/Ijarah) treat them identically in By Sector and By Loaning Unit, so
   // they no longer fall into one grouping's total but not the other's. Any other
   // sector/loaning-unit discrepancy is still caught by groupConsistency below.
-  const allLoanRecs = STATE.loanRecords.map(r=> r.sector==='Consumer' && r.financingType!=='Project Financing' ? Object.assign({}, r, { financingType:'Project Financing' }) : r);
+  // Every loan must land in exactly one financing-type bucket, otherwise the SMEs/District By Loaning Unit
+  // table (derived from the Project/Murabaha + Lease/Ijarah scopes) silently drops it and no longer foots
+  // to the By Sector / Bank Level figures. Spelling variants ("Murabaha", "Ijara", "Lease"...) are resolved
+  // to the standard names; a blank or unrecognized type is treated as Project Financing (the same default
+  // already applied to Consumer-sector loans).
+  const STD_FIN_TYPES = ['Project Financing','Lease Financing','Murabaha Financing','Ijarah Financing'];
+  function standardFinancingType(v){
+    if(STD_FIN_TYPES.includes(v)) return v;
+    const t = String(v==null?'':v).toLowerCase();
+    if(/murab/.test(t)) return 'Murabaha Financing';
+    if(/ijar/.test(t)) return 'Ijarah Financing';
+    if(/leas/.test(t)) return 'Lease Financing';
+    return 'Project Financing';
+  }
+  const allLoanRecs = STATE.loanRecords.map(r=>{
+    const ft = r.sector==='Consumer' ? 'Project Financing' : standardFinancingType(r.financingType);
+    return ft===r.financingType ? r : Object.assign({}, r, { financingType:ft });
+  });
 
   function sumFor(list, periods, kind){
     return list.filter(r=>r.kind===kind && periods.includes(r.reportPeriod))
@@ -5369,7 +5368,7 @@ function aggregateBalanceSectorLoaningUnit(metric){
   // so this mirrors effectiveOperatingUnit()'s retired-unit/Consumer-
   // reallocation logic but reads r.district instead of r.operatingUnit.
   function effectiveLoanUnit(r){
-    const unit = aggregationActive ? resolveUnitKeepSplit(r.district) : r.district;
+    const unit = aggregationActive ? resolveUnitKeepSplit(canonUnitVariant(r.district)) : canonUnitVariant(r.district);
     if(reportOption==='option1' && r.sector==='Consumer' && unitGroup(unit)==='Districts'){
       return CONSUMER_REALLOCATION_TARGET;
     }
@@ -6412,7 +6411,7 @@ function aggregateRetailWholesaleSummary(){
     const out = { retail:{outstanding:0, npl:0}, wholesale:{outstanding:0, npl:0} };
     STATE.loanRecords.forEach(r=>{
       if(r.kind!==kind || !periodSet.has(r.reportPeriod)) return;
-      const unit = aggActive ? resolveRetiredUnit(r.district) : r.district;
+      const unit = aggActive ? resolveRetiredUnit(canonUnitVariant(r.district)) : canonUnitVariant(r.district);
       const eff = (reportOption==='option1' && r.sector==='Consumer' && unitGroup(unit)==='Districts') ? CONSUMER_REALLOCATION_TARGET : unit;
       const b = retailWholesaleBucket(eff);
       out[b].outstanding += loanDetailMetricValue(r, 'outstanding', approach);
@@ -7231,7 +7230,7 @@ function aggregateNewEntrantsToNpls(){
   // aggregateBalanceSectorLoaningUnit()'s own effectiveLoanUnit(), reused here
   // since that one is private to that function's closure.
   function effectiveLoanUnit(r){
-    const unit = aggregationActive ? resolveRetiredUnit(r.district) : r.district;
+    const unit = aggregationActive ? resolveRetiredUnit(canonUnitVariant(r.district)) : canonUnitVariant(r.district);
     if(reportOption==='option1' && r.sector==='Consumer' && unitGroup(unit)==='Districts'){
       return CONSUMER_REALLOCATION_TARGET;
     }
@@ -11419,7 +11418,7 @@ function aggregateTable06(){
   // shows the loaning unit exactly as recorded (no retired-unit consolidation) rather
   // than gating it on the report's period.
   function effectiveLoanUnit(r){
-    const unit = r.district;
+    const unit = canonUnitVariant(r.district);
     if(reportOption==='option1' && r.sector==='Consumer' && unitGroup(unit)==='Districts'){
       return CONSUMER_REALLOCATION_TARGET;
     }
@@ -12593,12 +12592,12 @@ function pivotBuildFlatBal(cfg, periodsOverride){
   // unchanged, which made Option 1/Option 2 look identical whenever a pivot grouped
   // or filtered by "Operating Unit" instead of "Loaning Unit (District/HO)". Both
   // fields now move together, since they describe the same reallocated loan.
-  const isConsumerRealloc = r => reportOption==='option1' && r.sector==='Consumer' && unitGroup(r.district)==='Districts';
+  const isConsumerRealloc = r => reportOption==='option1' && r.sector==='Consumer' && unitGroup(canonUnitVariant(r.district))==="Districts";
   function effectiveLoanUnit(r){
-    return isConsumerRealloc(r) ? CONSUMER_REALLOCATION_TARGET : r.district;
+    return isConsumerRealloc(r) ? CONSUMER_REALLOCATION_TARGET : canonUnitVariant(r.district);
   }
   function effectiveOperatingUnitField(r){
-    return isConsumerRealloc(r) ? CONSUMER_REALLOCATION_TARGET : r.operatingUnit;
+    return isConsumerRealloc(r) ? CONSUMER_REALLOCATION_TARGET : canonUnitVariant(r.operatingUnit);
   }
   let recs = STATE.loanRecords;
   if(f.operatingUnit && f.operatingUnit!=='All') recs = recs.filter(r=>effectiveLoanUnit(r)===f.operatingUnit || effectiveOperatingUnitField(r)===f.operatingUnit);
@@ -14692,7 +14691,7 @@ function parseLoanDetailImportFile(file, subKind){
           // spelling variants still resolve to a name on the master list.
           if(rec.district){
             const validUnits = STATE.masterLists.operatingUnits.map(u=>u.name);
-            rec.district = matchCanonical(validUnits, rec.district) || matchCanonicalLoose(validUnits, rec.district) || matchCanonicalTokenSet(validUnits, rec.district) || rec.district;
+            rec.district = matchCanonical(validUnits, rec.district) || matchCanonicalLoose(validUnits, rec.district) || matchCanonicalTokenSet(validUnits, rec.district) || matchOperatingUnitLoose(validUnits, rec.district) || canonUnitVariant(rec.district);
           }
           if(rec.dateOfReport){
             const p = parsePeriodText(rec.dateOfReport);
@@ -16831,7 +16830,7 @@ function parseHistoricalImportFile(file){
           // rejecting that history, accept the name as-is — using this row's own
           // Group column to place it — and register it as a legacy unit on import
           // so the historical data isn't lost just because the unit is retired.
-          const legacyGroup = (matchedUnit || !operatingUnitRaw) ? null : isForcedCorporateUnit(operatingUnitRaw) ? 'Corporate' : (normalizeUnitGroup(get('group')) || normalizeUnitGroup(unitGroupHint) || (/district|dist\./i.test(operatingUnitRaw) ? 'Districts' : 'Corporate'));
+          const legacyGroup = (matchedUnit || !operatingUnitRaw) ? null : (normalizeUnitGroup(get('group')) || normalizeUnitGroup(unitGroupHint) || (/district|dist\./i.test(operatingUnitRaw) ? 'Districts' : 'Corporate'));
           // Two rows for the same retired unit can use different punctuation
           // ("and" vs "&") in different months of an old export. Since neither
           // form is on the master list to normalize against, canonicalize
@@ -17241,7 +17240,6 @@ function bindAdminEvents(){
           STATE.masterLists = data.masterLists || defaultMasterLists();
           // Old backups may still use legacy sector names (Manufacture / Mining).
           migrateSectorNames(STATE);
-          applyForcedCorporateGroups(STATE);
           await storeSet(STORE_KEYS.records, STATE.records);
           await storeSet(STORE_KEYS.masterLists, STATE.masterLists);
           logAudit('Backup restored', 'System data restored from an uploaded backup file ('+STATE.records.length+' record(s)).');
