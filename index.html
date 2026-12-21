@@ -964,6 +964,7 @@ const OU_TEMPLATE = [
   ['Horticulture & Forestry Directorate','Corporate','standard'],
   ['Livestock Directorate','Corporate','standard'],
   ['Mining, Energy and Construction Directorate','Corporate','standard'],
+  ['Mining and Construction Directorate','Corporate','standard'],
   ['PRLRD-I','Corporate','standard'],
   ['PRLRD-II','Corporate','standard'],
   ['Poultry Directorate','Corporate','standard'],
@@ -995,6 +996,7 @@ const UNITS_NOT_ON_OFFICIAL_TEMPLATE = [
   'Horticulture & Forestry Directorate',
   'Livestock Directorate',
   'Mining, Energy and Construction Directorate',
+  'Mining and Construction Directorate',
   'PRLRD-I','PRLRD-II',
   'Poultry Directorate',
   'Textile and Leather Directorate',
@@ -2133,6 +2135,13 @@ async function loadAll(){
     if(ch.reinstatedLoansData) storeSet(STORE_KEYS.reinstatedLoansData, STATE.reinstatedLoansData);
     if(ch.nplMovementData) storeSet(STORE_KEYS.nplMovementData, STATE.nplMovementData);
   })();
+  // Force the Corporate classification onto previously saved data.
+  (function(){
+    const ch = applyForcedCorporateGroups(STATE);
+    if(ch.masterLists) storeSet(STORE_KEYS.masterLists, STATE.masterLists);
+    if(ch.records) storeSet(STORE_KEYS.records, STATE.records);
+    if(ch.loanRecords) storeSet(STORE_KEYS.loanRecords, STATE.loanRecords);
+  })();
   STATE.adminPin = pin || '2580';
   STATE.genericReports = gr || [];
   STATE.pivotReports = pr || [];
@@ -2327,7 +2336,28 @@ function findActiveInvite(code){
   const clean = String(code||'').trim().toUpperCase();
   return STATE.inviteCodes.find(c=>c.code===clean && !c.used && c.revoked!==true);
 }
+// Units that are always Corporate, whatever spelling they carry in the data and whatever
+// group an earlier save or import gave them.
+function isForcedCorporateUnit(name){
+  const k = String(name||'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
+  return /^mining (and )?construction\b/.test(k) || /^on ?going concern\b/.test(k);
+}
+// Corrects the group already saved in the master list and records. Returns what changed.
+function applyForcedCorporateGroups(state){
+  const fix = (arr, nameOf) => { let ch = false; (arr||[]).forEach(x=>{ if(x && isForcedCorporateUnit(nameOf(x)) && x.group!=='Corporate'){ x.group = 'Corporate'; ch = true; } }); return ch; };
+  const ml = state.masterLists;
+  let mlChanged = false;
+  if(ml && Array.isArray(ml.operatingUnits)){
+    mlChanged = fix(ml.operatingUnits, u=>u.name);
+    if(!ml.operatingUnits.some(u=>u.name==='Mining and Construction Directorate')){
+      ml.operatingUnits.push({ name:'Mining and Construction Directorate', group:'Corporate', structure:'standard' });
+      mlChanged = true;
+    }
+  }
+  return { masterLists:mlChanged, records:fix(state.records, r=>r.operatingUnit), loanRecords:fix(state.loanRecords, r=>r.operatingUnit||r.district) };
+}
 function unitGroup(name){
+  if(isForcedCorporateUnit(name)) return 'Corporate';
   const u = STATE.masterLists.operatingUnits.find(u=>u.name===name);
   return u ? u.group : 'Districts';
 }
@@ -2449,7 +2479,8 @@ const CORPORATE_ORDER_FY2526_ONWARDS = [
   'Corporate Food and Agro-Processing Directorate',
   'Corporate Manufacturing Directorate',
   'Corporate Mining and Energy Directorate',
-  'Ongoing Concern Projects and Acquired Asset Management Directorate',
+  'Mining and Construction Directorate',
+  'Ongoing Concern Projects and Acquired Asset Management Directorate', 'Ongoing Concern Projects and Acquired Assets Management Directorate',
   'Human Resource Management Directorate',
   'Interest Free Banking Directorate',
   'Idea Financing Directorate',
@@ -2470,10 +2501,10 @@ const CORPORATE_ORDER_JAN2023_DEC2026 = [
   'Textile and Leather Directorate',
   'Food and Agro-Processing Directorate',
   'Chemicals and Pharmaceuticals Directorate',
-  'Mining, Energy and Construction Directorate',
+  'Mining, Energy and Construction Directorate', 'Mining and Construction Directorate',
   'Wood,Metals and Others Directorate', 'Wood, Metals and Others Directorate',
   'Human Resource Management Directorate',
-  'Ongoing Concern Projects and Acquired Asset Management Directorate', 'Ongoing Concern and Acquired Assets Management Directorate',
+  'Ongoing Concern Projects and Acquired Asset Management Directorate', 'Ongoing Concern and Acquired Assets Management Directorate', 'Ongoing Concern Projects and Acquired Assets Management Directorate',
   'Interest Free Banking Directorate',
   'Idea Financing Directorate',
   'External Fund and Credit Management Directorate'
@@ -16800,7 +16831,7 @@ function parseHistoricalImportFile(file){
           // rejecting that history, accept the name as-is — using this row's own
           // Group column to place it — and register it as a legacy unit on import
           // so the historical data isn't lost just because the unit is retired.
-          const legacyGroup = (matchedUnit || !operatingUnitRaw) ? null : (normalizeUnitGroup(get('group')) || normalizeUnitGroup(unitGroupHint) || (/district|dist\./i.test(operatingUnitRaw) ? 'Districts' : 'Corporate'));
+          const legacyGroup = (matchedUnit || !operatingUnitRaw) ? null : isForcedCorporateUnit(operatingUnitRaw) ? 'Corporate' : (normalizeUnitGroup(get('group')) || normalizeUnitGroup(unitGroupHint) || (/district|dist\./i.test(operatingUnitRaw) ? 'Districts' : 'Corporate'));
           // Two rows for the same retired unit can use different punctuation
           // ("and" vs "&") in different months of an old export. Since neither
           // form is on the master list to normalize against, canonicalize
@@ -17210,6 +17241,7 @@ function bindAdminEvents(){
           STATE.masterLists = data.masterLists || defaultMasterLists();
           // Old backups may still use legacy sector names (Manufacture / Mining).
           migrateSectorNames(STATE);
+          applyForcedCorporateGroups(STATE);
           await storeSet(STORE_KEYS.records, STATE.records);
           await storeSet(STORE_KEYS.masterLists, STATE.masterLists);
           logAudit('Backup restored', 'System data restored from an uploaded backup file ('+STATE.records.length+' record(s)).');
